@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>STAK EVOLUTION</title>
+    <style>
+        * { box-sizing: border-box; touch-action: none; }
+        body {
+            font-family: -apple-system, system-ui, sans-serif;
+            background-color: #0f0f1e;
+            color: #fff;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            height: 100vh; width: 100vw; margin: 0; overflow: hidden;
+        }
+
+        #bg-canvas {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: -1; filter: blur(60px); opacity: 0.4;
+        }
+
+        #game-view {
+            display: flex; flex-direction: column; align-items: center;
+            width: 100%;
+        }
+
+        #game-container { 
+            position: relative; border-radius: 24px; overflow: hidden; 
+            background: rgba(0, 0, 0, 0.6); 
+            border: 2px solid rgba(255,255,255,0.1);
+            height: 448px; width: 320px; 
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+
+        canvas { display: block; width: 100%; height: 100%; }
+
+        .ui-bottom {
+            width: 320px; background: #fff; border-radius: 24px;
+            padding: 15px; margin-top: 15px; color: #1a1a2e;
+            display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;
+        }
+
+        .stat { text-align: center; }
+        .label { font-size: 10px; font-weight: 800; color: #8e9aaf; margin-bottom: 5px; text-transform: uppercase; }
+        .value { font-size: 18px; font-weight: 900; }
+
+        .screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(10,10,30,0.95); z-index: 1000;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            backdrop-filter: blur(15px); text-align: center;
+        }
+
+        .btn-main {
+            background: #fff; color: #000; border: none; padding: 18px 45px;
+            border-radius: 20px; font-weight: 800; font-size: 20px; cursor: pointer;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2); margin-top: 20px;
+        }
+
+        .win-text { color: #26DE81; font-size: 32px; font-weight: 900; margin: 0; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-canvas"></canvas>
+
+    <div id="start-screen" class="screen">
+        <h1 style="font-size: 70px; font-weight: 900; letter-spacing: -3px; margin-bottom: 30px;">STAK</h1>
+        <button class="btn-main" onclick="Game.start()">JOUER</button>
+    </div>
+
+    <div id="win-screen" class="screen hidden">
+        <p class="win-text">BIEN JOUÉ !</p>
+        <h2 id="level-complete-msg" style="margin: 10px 0;">Niveau 1 Terminé</h2>
+        <button class="btn-main" onclick="Game.nextLevel()">NIVEAU SUIVANT</button>
+    </div>
+
+    <div id="game-over" class="screen hidden">
+        <h2 style="font-size: 24px; color: #ff4757; font-weight: 800;">GAME OVER</h2>
+        <div id="final-score" style="font-size: 60px; font-weight: 900; margin: 10px 0;">0</div>
+        <button class="btn-main" onclick="Game.start()">REESSAYER</button>
+    </div>
+
+    <div id="game-view" class="hidden">
+        <div id="game-container">
+            <canvas id="gameCanvas"></canvas>
+        </div>
+
+        <div class="ui-bottom">
+            <div class="stat"><div class="label">Niveau</div><div class="value" id="lvl-display">1</div></div>
+            <div class="stat"><div class="label">Score</div><div class="value"><span id="score">0</span>/<span id="target">500</span></div></div>
+            <div class="stat">
+                <div class="label">Suivant</div>
+                <div id="next" style="width:20px; height:20px; border-radius:6px; margin: 4px auto;"></div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // Couleurs modifiées : le turquoise est devenu un violet (#A55EEA) bien distinct du bleu
+    const COLORS = [null, '#FF6B6B', '#A55EEA', '#45AAF2', '#F7B731', '#FF9F43', '#26DE81'];
+    const CELL = 64; 
+    const COLS = 5;
+    const ROWS = 7;
+
+    const Game = {
+        state: { 
+            playing: false, grid: [], score: 0, level: 1, target: 500, 
+            speed: 24, falling: null, particles: [], mouseX: 2, combo: 0 
+        },
+
+        init() {
+            this.canvas = document.getElementById('gameCanvas');
+            this.ctx = this.canvas.getContext('2d');
+            this.setupEvents();
+            this.initBg();
+        },
+
+        initBg() {
+            const bg = document.getElementById('bg-canvas');
+            const bctx = bg.getContext('2d');
+            bg.width = window.innerWidth; bg.height = window.innerHeight;
+            let dots = Array(6).fill().map(() => ({
+                x: Math.random()*bg.width, y: Math.random()*bg.height,
+                r: 150+Math.random()*200, vx: Math.random()-0.5, vy: Math.random()-0.5,
+                c: COLORS[Math.floor(Math.random()*6)+1]
+            }));
+            const anim = () => {
+                bctx.clearRect(0,0,bg.width, bg.height);
+                dots.forEach(d => {
+                    d.x+=d.vx; d.y+=d.vy;
+                    if(d.x<0||d.x>bg.width) d.vx*=-1; if(d.y<0||d.y>bg.height) d.vy*=-1;
+                    bctx.beginPath(); bctx.fillStyle=d.c; bctx.arc(d.x,d.y,d.r,0,Math.PI*2); bctx.fill();
+                });
+                requestAnimationFrame(anim);
+            };
+            anim();
+        },
+
+        setupEvents() {
+            const updatePos = (e) => {
+                if(!this.state.playing) return;
+                const rect = this.canvas.getBoundingClientRect();
+                const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+                this.state.mouseX = Math.max(0, Math.min(COLS-1, Math.floor(x / CELL)));
+            };
+            this.canvas.addEventListener('mousemove', updatePos);
+            this.canvas.addEventListener('touchmove', (e) => { e.preventDefault(); updatePos(e); }, {passive:false});
+            this.canvas.addEventListener('mouseup', () => this.drop());
+            this.canvas.addEventListener('touchend', (e) => { e.preventDefault(); this.drop(); }, {passive:false});
+        },
+
+        start(isNewLevel = false) {
+            if(!isNewLevel) {
+                this.state.level = 1;
+                this.state.score = 0;
+                this.state.target = 500;
+                this.state.speed = 24;
+            }
+            this.state.grid = Array(COLS).fill().map(() => Array(ROWS).fill(null));
+            this.state.combo = 0;
+            this.state.falling = null;
+            this.state.next = { c: Math.floor(Math.random()*6)+1 };
+            this.state.active = { c: Math.floor(Math.random()*6)+1 };
+            this.state.playing = true;
+            
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('win-screen').classList.add('hidden');
+            document.getElementById('game-over').classList.add('hidden');
+            document.getElementById('game-view').classList.remove('hidden');
+            
+            this.resize();
+            this.updateUI();
+            this.loop();
+        },
+
+        nextLevel() {
+            this.state.level++;
+            this.state.target += 500; // Chaque niveau demande 500 pts de plus
+            this.state.speed += 4;    // Ça tombe un peu plus vite
+            this.start(true);
+        },
+
+        resize() {
+            const dpr = window.devicePixelRatio || 1;
+            this.canvas.width = (COLS * CELL) * dpr;
+            this.canvas.height = (ROWS * CELL) * dpr;
+            this.ctx.scale(dpr, dpr);
+        },
+
+        drop() {
+            if(!this.state.playing || this.state.falling) return;
+            const c = this.state.mouseX;
+            if(this.state.grid[c][0]) return this.gameOver();
+
+            let rTarget = -1;
+            for(let r=ROWS-1; r>=0; r--) { if(!this.state.grid[c][r]) { rTarget=r; break; } }
+
+            if(rTarget !== -1) {
+                this.state.falling = { x: c*CELL, y: -CELL, ty: rTarget*CELL, c, r: rTarget, col: this.state.active.c };
+                this.state.active = this.state.next;
+                this.state.next = { c: Math.floor(Math.random()*6)+1 };
+                this.updateUI();
+            }
+        },
+
+        check() {
+            let found = [];
+            for(let c=0; c<COLS; c++) {
+                for(let r=0; r<ROWS-2; r++) {
+                    let t=this.state.grid[c][r], m=this.state.grid[c][r+1], b=this.state.grid[c][r+2];
+                    if(t && m && b && !t.dead && t.col === b.col && t.col !== m.col) {
+                        found.push({c,r}, {c,r:r+2});
+                    }
+                }
+            }
+            if(found.length > 0) {
+                this.state.combo++;
+                this.state.score += 100 * this.state.combo;
+                found.forEach(p => this.state.grid[p.c][p.r].dead = true);
+                
+                setTimeout(() => {
+                    found.forEach(p => {
+                        if(this.state.grid[p.c][p.r]) {
+                            this.pop(p.c*CELL+CELL/2, p.r*CELL+CELL/2, COLORS[this.state.grid[p.c][p.r].col]);
+                            this.state.grid[p.c][p.r] = null;
+                        }
+                    });
+                    this.gravity();
+                    this.updateUI();
+                    
+                    // Vérifier Victoire
+                    if(this.state.score >= this.state.target) {
+                        this.win();
+                    } else {
+                        setTimeout(() => this.check(), 150);
+                    }
+                }, 250);
+            } else this.state.combo = 0;
+        },
+
+        gravity() {
+            for(let c=0; c<COLS; c++) {
+                let temp = [];
+                for(let r=ROWS-1; r>=0; r--) if(this.state.grid[c][r]) temp.push(this.state.grid[c][r]);
+                for(let r=ROWS-1; r>=0; r--) this.state.grid[c][r] = temp[ROWS-1-r] || null;
+            }
+        },
+
+        pop(x, y, color) {
+            for(let i=0; i<15; i++) this.state.particles.push({
+                x, y, c: color, vx: (Math.random()-0.5)*12, vy: (Math.random()-0.5)*12, l: 1.0
+            });
+        },
+
+        win() {
+            this.state.playing = false;
+            document.getElementById('level-complete-msg').innerText = "Niveau " + this.state.level + " Terminé";
+            document.getElementById('win-screen').classList.remove('hidden');
+        },
+
+        gameOver() {
+            this.state.playing = false;
+            document.getElementById('final-score').innerText = this.state.score;
+            document.getElementById('game-over').classList.remove('hidden');
+        },
+
+        update() {
+            if(this.state.falling) {
+                this.state.falling.y += this.state.speed;
+                if(this.state.falling.y >= this.state.falling.ty) {
+                    const f = this.state.falling;
+                    this.state.grid[f.c][f.r] = { col: f.col, t: Date.now(), dead: false };
+                    this.state.falling = null;
+                    this.check();
+                }
+            }
+            this.state.particles.forEach((p,i) => {
+                p.x+=p.vx; p.y+=p.vy; p.l-=0.04;
+                if(p.l<=0) this.state.particles.splice(i,1);
+            });
+        },
+
+        draw() {
+            this.ctx.clearRect(0,0,this.canvas.width, this.canvas.height);
+            for(let c=0; c<COLS; c++) {
+                for(let r=0; r<ROWS; r++) {
+                    if(this.state.grid[c][r]) this.drawBlock(c*CELL, r*CELL, this.state.grid[c][r]);
+                }
+            }
+            if(this.state.falling) this.drawBlock(this.state.falling.x, this.state.falling.y, {col:this.state.falling.col});
+            
+            if(this.state.playing && !this.state.falling) {
+                this.ctx.globalAlpha = 0.4;
+                this.drawBlock(this.state.mouseX*CELL, 0, {col:this.state.active.c});
+                this.ctx.globalAlpha = 1.0;
+            }
+
+            this.state.particles.forEach(p => {
+                this.ctx.fillStyle=p.c; this.ctx.globalAlpha=p.l;
+                this.ctx.beginPath(); this.ctx.arc(p.x,p.y,3,0,Math.PI*2); this.ctx.fill();
+            });
+        },
+
+        drawBlock(x, y, b) {
+            const p = 4, s = CELL - p*2;
+            const elapsed = Date.now() - (b.t || 0);
+            let sq = (elapsed < 150) ? Math.sin((elapsed/150)*Math.PI)*10 : 0;
+
+            this.ctx.save();
+            this.ctx.translate(x + CELL/2, y + CELL/2);
+            this.ctx.fillStyle = b.dead && (Math.floor(Date.now()/40)%2) ? "#fff" : COLORS[b.col];
+            this.ctx.beginPath();
+            this.ctx.roundRect(-s/2 - sq/2, -s/2 + sq, s + sq, s - sq, 16);
+            this.ctx.fill();
+            this.ctx.restore();
+        },
+
+        updateUI() {
+            document.getElementById('score').innerText = this.state.score;
+            document.getElementById('target').innerText = this.state.target;
+            document.getElementById('lvl-display').innerText = this.state.level;
+            document.getElementById('next').style.background = COLORS[this.state.next.c];
+        },
+
+        loop() {
+            if(!this.state.playing) return;
+            this.update(); this.draw();
+            requestAnimationFrame(() => this.loop());
+        }
+    };
+
+    Game.init();
+</script>
+</body>
+</html>
